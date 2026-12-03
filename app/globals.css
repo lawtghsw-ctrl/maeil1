@@ -174,6 +174,20 @@ button, a, input, select, textarea { touch-action: manipulation; }
 .dowon-db-management > :nth-child(2) { border-color:var(--dowon-border); }
 /* DB management uses grouped columns and compact cards without sideways scrolling. */
 .ropower-lead-list { width:100%; min-width:0; }
+.customer-debt-status { container-name:customer-debts; container-type:inline-size; }
+.customer-debt-status input[aria-invalid="true"] { border-color:#f87171; }
+.customer-debt-table td { vertical-align:middle; }
+.customer-debt-table input[type="date"] { max-width:100%; }
+@container customer-debts (max-width:760px){
+ .customer-debt-table colgroup,.customer-debt-table thead { display:none; }
+ .customer-debt-table tbody { display:block; }
+ .customer-debt-table tbody tr { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); padding:6px; }
+ .customer-debt-table td { display:block; min-width:0; padding:6px; }
+ .customer-debt-table td[data-label]::before { display:block; margin-bottom:4px; color:#64748b; font-size:11px; content:attr(data-label); }
+ .customer-debt-table .customer-debt-lender,.customer-debt-table .customer-debt-remove,.customer-debt-table td[colspan] { grid-column:1/-1; }
+ .customer-debt-table .customer-debt-remove { text-align:right; }
+ .customer-debt-table button { min-height:36px; }
+}
 .ropower-leads-table { width:100%; min-width:0; table-layout:fixed; border-collapse:separate; border-spacing:0; font-size:12px; font-variant-numeric:tabular-nums; }
 .ropower-leads-table th { padding:9px 8px; background:#f3f7fb; color:#506177; border-bottom:1px solid #dce5ef; font-size:11px; text-align:left; white-space:nowrap; word-break:keep-all; }
 .ropower-leads-table td { min-width:0; padding:8px; vertical-align:top; border-bottom:1px solid #eef2f7; }
