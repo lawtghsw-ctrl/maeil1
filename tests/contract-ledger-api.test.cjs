@@ -74,3 +74,10 @@ test('soft-deleted and unlinked rows stay excluded and missing amounts remain un
  const result=await h.post();assert.equal(result.status,200);assert.equal(result.body.customers.length,2);
  assert.deepEqual(result.body.payments.map(row=>row.id),['payment-a','payment-b','unknown']);assert.equal(result.body.payments.at(-1).paidAmount,null);
 });
+
+test('ledger API excludes customer memos from its response while leaving the original records intact',async()=>{
+ const h=harness();const secret='원장에 포함하면 안 되는 고객 상담 메모';h.tables.customers[0].memo=secret;
+ const original=JSON.stringify(h.tables);const result=await h.post();
+ assert.equal(result.status,200);assert.equal(result.body.customers[0].memo,undefined);
+ assert.equal(JSON.stringify(result.body).includes(secret),false);assert.equal(JSON.stringify(h.tables),original);
+});

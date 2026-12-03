@@ -155,7 +155,7 @@ test('saved XML preserves the source typography and formatting while untrusted c
   assert.equal(Object.keys(zip.files).some(name => /externalLinks|vbaProject|comments/i.test(name)), false);
   const workbook = await reopen(bytes), all = workbook.worksheets[0], at = detail(all, source.customers[0].name);
   assert.equal(all.getCell(`E${at}`).type, ExcelJS.ValueType.String); assert.equal(all.getCell(`E${at}`).value, source.customers[0].name);
-  assert.equal(all.getCell(`S${at}`).type, ExcelJS.ValueType.String); assert.match(all.getCell(`S${at}`).value, /^\+SUM\(A1:A2\)/);
+  assert.equal(all.getCell(`S${at}`).type, ExcelJS.ValueType.String); assert.doesNotMatch(all.getCell(`S${at}`).value, /\+SUM\(A1:A2\)/);
   assert.equal(all.getCell(`A${at}`).type, ExcelJS.ValueType.String); assert.equal(all.getCell(`A${at}`).value, 'TEST*?~');
   assert.equal(all.getCell(`C${at}`).value.toISOString(), '2026-09-01T00:00:00.000Z');
   assert.equal(all.getCell(`K${at}`).type, ExcelJS.ValueType.Number); assert.equal(all.getCell(`K${at}`).value, 250000);
@@ -203,4 +203,54 @@ test('staff scope, empty periods and difficult sheet names keep safe valid sheet
     assert.equal(sheet.getCell('A14').value, null); assert.equal(sheet.autoFilter, 'A13:S14');
     for (const column of ['H', 'I', 'J', 'K', 'L', 'M', 'N', 'O', 'P', 'Q']) assert.equal(value(sheet.getCell(`${column}4`)), 0);
   }
+});
+
+test('customer consultation memos never enter any sheet or ZIP entry and source memos remain intact', async () => {
+  const api = load(), { source } = fixture();
+  source.customers.forEach((customer, index) => { customer.memo = `PRIVATE_CUSTOMER_MEMO_${index}_민감한합성상담내용`; });
+  const before = JSON.stringify(source), bytes = await api.buildContractLedgerXlsx(source);
+  const workbook = await reopen(bytes);
+  for (const sheet of workbook.worksheets) {
+    sheet.eachRow(row => row.eachCell(cell => {
+      if (typeof cell.value === 'string') assert.doesNotMatch(cell.value, /PRIVATE_CUSTOMER_MEMO_|민감한합성상담내용/, sheet.name + ' ' + cell.address);
+    }));
+    for (let row = 14; row <= sheet.rowCount; row++) {
+      if (sheet.getCell(`E${row}`).value) assert.doesNotMatch(String(sheet.getCell(`S${row}`).value ?? ''), /PRIVATE_CUSTOMER_MEMO_|민감한합성상담내용/);
+    }
+  }
+  const zip = await JSZip.loadAsync(bytes);
+  for (const entry of Object.values(zip.files).filter(file => !file.dir)) {
+    assert.doesNotMatch(await entry.async('string'), /PRIVATE_CUSTOMER_MEMO_|민감한합성상담내용/, entry.name);
+  }
+  const all = workbook.getWorksheet('전체'), bank = detail(all, '합성 고객 bank'), card = detail(all, '합성 고객 card');
+  assert.equal(all.getCell(`K${bank}`).value, 250000); assert.equal(value(all.getCell(`O${bank}`)), 650000);
+  assert.equal(all.getCell(`L${card}`).value, 120000); assert.equal(value(all.getCell(`O${card}`)), 80000);
+  assert.equal(JSON.stringify(source), before);
+});
+
+test('exported S cells identify missing classification, dates and amounts while keeping financial fields explicit', async () => {
+  const api = load(), { source, customer, payment } = fixture();
+  customer('other-method', 'TEST6', 100000);
+  payment('other-method-paid', 'other-method', 12345, '2026-12-12', '기타');
+  customer('missing-date', 'TEST6', 200000);
+  payment('dated-anchor', 'missing-date', 33000, '2026-12-20');
+  payment('missing-date-paid', 'missing-date', 50000, '');
+  customer('missing-amount', 'TEST6', 300000);
+  payment('missing-amount-paid', 'missing-amount', null, '2026-12-22');
+  const before = JSON.stringify(source), workbook = await reopen(await api.buildContractLedgerXlsx(source));
+  for (const sheet of [workbook.getWorksheet('전체'), workbook.getWorksheet('TEST6')]) {
+    const methodAt = detail(sheet, '합성 고객 other-method'), dateAt = detail(sheet, '합성 고객 missing-date'), amountAt = detail(sheet, '합성 고객 missing-amount');
+    const methodNote = sheet.getCell(`S${methodAt}`).value;
+    assert.match(methodNote, /결제방식/); assert.match(methodNote, /기타/);
+    assert.match(methodNote, /2026-12-12/); assert.match(methodNote, /12,345|12345/);
+    for (const column of ['K', 'L', 'M', 'N']) assert.equal(sheet.getCell(`${column}${methodAt}`).value, '확인 필요');
+    assert.equal(value(sheet.getCell(`O${methodAt}`)), 87655);
+    const dateNote = sheet.getCell(`S${dateAt}`).value;
+    assert.match(dateNote, /입금일/); assert.match(dateNote, /미입력|누락/); assert.match(dateNote, /50,000|50000/);
+    assert.equal(sheet.getCell(`K${dateAt}`).value, 33000); assert.equal(sheet.getCell(`O${dateAt}`).value, '확인 필요');
+    const amountNote = sheet.getCell(`S${amountAt}`).value;
+    assert.match(amountNote, /실입금액|실입금금액/); assert.match(amountNote, /미입력|금액 확인|금액.*확인 필요/); assert.match(amountNote, /2026-12-22/);
+    assert.equal(sheet.getCell(`K${amountAt}`).value, '확인 필요'); assert.equal(sheet.getCell(`O${amountAt}`).value, '확인 필요');
+  }
+  assert.equal(JSON.stringify(source), before);
 });

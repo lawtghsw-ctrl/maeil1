@@ -17,6 +17,30 @@ function fixture() {
   return { source, customer, pay, recovery };
 }
 
+test('ledger notes contain specific data issues without copying or changing customer memos',()=>{
+ const {source,customer,pay}=fixture();customer('a',{memo:'개인 상담 메모 비공개'});pay('normal','a');
+ let before=JSON.stringify(source),row=buildContractLedgerReport(source).sheets[0].rows[0];
+ assert.equal(row.memo,'');assert.equal(row.balance,2900000);assert.equal(JSON.stringify(source),before);
+ pay('other','a',{paidDate:'2026-12-02',paidAmount:1600000,paymentMethod:'기타'});
+ before=JSON.stringify(source);row=buildContractLedgerReport(source).sheets[0].rows[0];
+ assert.match(row.memo,/결제방식 확인 필요/);assert.match(row.memo,/‘기타’/);assert.match(row.memo,/2026-12-02/);assert.match(row.memo,/1,600,000원/);assert.match(row.memo,/분류 불가/);
+ assert.doesNotMatch(row.memo,/개인 상담 메모 비공개/);assert.equal(row.balance,1300000);assert.equal(JSON.stringify(source),before);
+ pay('undated-unknown','a',{paidDate:'',paidAmount:null});
+ row=buildContractLedgerReport(source).sheets[0].rows[0];
+ assert.match(row.memo,/입금일 미입력 내역 확인 필요/);assert.match(row.memo,/완료 실입금액 확인 필요/);
+ assert.match(row.memo,/미수금·미수 경과일 확인 필요/);assert.equal(row.balance,null);
+});
+
+test('missing age baselines are explained while a valid accident override does not flag an unused base amount',()=>{
+ const {source,customer,pay}=fixture();customer('a',{contractDate:''});pay('zero','a',{paidAmount:0});
+ let row=buildContractLedgerReport(source).sheets[0].rows[0];
+ assert.equal(row.balance,3000000);assert.equal(row.overdueDays,null);assert.match(row.memo,/마지막 납부일과 계약일이 모두 없어/);
+ source.customers[0]={...source.customers[0],contractAmount:null,isAccident:true,accidentContractAmount:1000000,accidentMarkedAt:'2026-11-01'};
+ source.payments[0].paidAmount=100000;
+ row=buildContractLedgerReport(source).sheets[0].rows[0];
+ assert.equal(row.balance,900000);assert.doesNotMatch(row.memo,/기본 계약금액 미입력/);
+});
+
 test('completed ordinary cash gives one customer row, the confirmed fee balance and days since the last actual payment', () => {
   const { source, customer, pay } = fixture(); customer('a'); pay('paid-a', 'a');
   pay('duplicate', 'a', { id: 'paid-a', paidAmount: 999999 });

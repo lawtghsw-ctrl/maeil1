@@ -114,6 +114,9 @@ export function ledgerDate(value: unknown): string {
 function money(value: unknown): number | null {
   return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : null;
 }
+function receiptDescription(date: string, amount: number | null): string {
+  return `${date || "입금일 미입력·오류"} · ${amount === null ? "실입금액 미입력·오류" : `${amount.toLocaleString("ko-KR")}원`}`;
+}
 function unique<T extends { id: string }>(values: readonly T[]): T[] {
   const rows = new Map<string, T>();
   for (const row of values) if (row.id && !rows.has(row.id)) rows.set(row.id, row);
@@ -181,7 +184,10 @@ export function buildContractLedgerReport(source: ContractLedgerSource): Contrac
       const amount = money(extra.contractAmount);
       if (!date || amount === null) {
         extraContractAmount = null;
-        notes.push("추가계약 금액·계약일 확인 필요");
+        notes.push(`추가계약 금액·계약일 확인 필요: ${[
+          !date ? "추가계약일 미입력·오류" : date,
+          amount === null ? "추가수임액 미입력·오류" : `${amount.toLocaleString("ko-KR")}원`,
+        ].join(" · ")}`);
       } else if (extraContractAmount !== null) extraContractAmount += amount;
     }
     const baseAmount = money(customer.baseContractAmount === undefined ? customer.contractAmount : customer.baseContractAmount);
@@ -190,41 +196,57 @@ export function buildContractLedgerReport(source: ContractLedgerSource): Contrac
       const changed = ledgerDate(customer.accidentMarkedAt);
       if (!changed) {
         contractAmount = null;
-        notes.push("사고자 계약금액 변경일 확인 필요");
+        notes.push("사고자 계약금액 변경일 확인 필요: 변경일이 없어 종료일 기준 조정금액 적용 여부를 판단할 수 없습니다.");
       } else if (changed <= source.end) {
         contractAmount = money(customer.accidentContractAmount);
+        if (contractAmount === null) notes.push("약정금액 확인 필요: 사고자 조정 계약금액 미입력·오류");
         notes.push("사고자 조정 계약금액 적용");
       }
     }
-    if (contractAmount === null) notes.push("기준일 계약금액 확인 필요");
+    if (contractAmount === null) {
+      if (baseAmount === null) notes.push("약정금액 확인 필요: 기본 계약금액 미입력·오류");
+      notes.push("기준일 계약금액 확인 필요: 기본·추가계약 또는 사고자 조정금액을 확정할 수 없습니다.");
+    }
     if (extraContractAmount !== null && extraContractAmount > 0) notes.push("추가수임은 약정금액에 포함");
     let recoveryCredit: number | null = 0, recoverySuccessFee: number | null = 0;
     for (const recovery of recoveries) {
       const date = ledgerDate(recovery.recoveryDate);
       let credit: number | null = 0, fee: number | null;
+      const creditReasons: string[] = [];
+      let feeReason = "";
       if ((recovery.accountingVersion ?? 1) === 2) {
         credit = money(recovery.installmentAmount);
         fee = money(recovery.successFeeAmount);
+        if (credit === null) creditReasons.push("환수 분납 충당금 미입력·오류");
+        if (fee === null) feeReason = "성공보수 금액 미입력·오류";
       } else if ((recovery.accountingVersion ?? 1) === 1) {
         for (const allocation of allocationsByRecovery.get(recovery.id) ?? []) {
           const amount = money(allocation.amount);
-          if (allocation.customerId !== customer.id || amount === null) credit = null;
+          if (allocation.customerId !== customer.id || amount === null) {
+            credit = null;
+            creditReasons.push(allocation.customerId !== customer.id ? "환수 충당내역의 고객 연결 불일치" : "환수 충당금액 미입력·오류");
+          }
           else if (credit !== null) credit += amount;
         }
         const split = splits.get(recovery.id);
         fee = split?.customerId === customer.id ? money(split.successFee) : null;
+        if (fee === null) feeReason = !split ? "환수 성공보수 배분 내역 미등록"
+          : split.customerId !== customer.id ? "성공보수 배분내역의 고객 연결 불일치" : "배분된 성공보수 금액 미입력·오류";
       } else {
         credit = null;
         fee = null;
+        creditReasons.push("환수 회계 구분 확인 필요");
+        feeReason = "환수 회계 구분 확인 필요";
       }
       if (!date || credit === null) {
         recoveryCredit = null;
-        notes.push("환수 충당금·환수일 확인 필요");
+        if (!date) creditReasons.push("환수일 미입력·오류");
+        notes.push(`환수 충당금·환수일 확인 필요: ${[date, ...creditReasons].filter(Boolean).join(" · ")}`);
       } else if (recoveryCredit !== null) recoveryCredit += credit;
       if (date && date >= source.start) {
         if (fee === null) {
           recoverySuccessFee = null;
-          notes.push("명시된 환수 성공보수 확인 필요");
+          notes.push(`명시된 환수 성공보수 확인 필요: ${date} · ${feeReason}`);
         } else if (recoverySuccessFee !== null) recoverySuccessFee += fee;
       }
     }
@@ -235,7 +257,8 @@ export function buildContractLedgerReport(source: ContractLedgerSource): Contrac
       if (!date || amount === null) {
         cumulativeCash = null;
         if (!date || date < source.start) earlierCash = null;
-        notes.push(!date ? "입금일 미입력 내역 확인 필요" : "완료 실입금액 확인 필요");
+        if (!date) notes.push(`입금일 미입력 내역 확인 필요: ${receiptDescription(date, amount)} (완료 회차의 입금일이 없어 기간·미수금을 확정할 수 없습니다.)`);
+        if (amount === null) notes.push(`완료 실입금액 확인 필요: ${receiptDescription(date, amount)} (완료 회차의 실입금액이 없어 입금액·미수금을 확정할 수 없습니다.)`);
       } else {
         if (cumulativeCash !== null) cumulativeCash += amount;
         if (date < source.start && earlierCash !== null) earlierCash += amount;
@@ -246,7 +269,8 @@ export function buildContractLedgerReport(source: ContractLedgerSource): Contrac
       if (channel === undefined) {
         unknownMethodCount++;
         unknownChannel = true;
-        notes.push("입금 분류를 위한 결제방식 확인 필요");
+        const method = payment.paymentMethod?.trim().slice(0, 80) || "미입력";
+        notes.push(`결제방식 확인 필요: ${receiptDescription(date, amount)} · ‘${method}’ (계좌이체·카드·로피·캐피탈 중 분류 불가)`);
       } else if (amount === null) payments[channel] = null;
       else if (payments[channel] !== null) payments[channel]! += amount;
       if (amount === null) missingAmountCount++;
@@ -259,12 +283,14 @@ export function buildContractLedgerReport(source: ContractLedgerSource): Contrac
     lastPaymentDate ||= contractDate;
     const overdueDays = balance === null || (balance > 0 && !lastPaymentDate) ? null : balance > 0
       ? Math.max(0, Math.floor((Date.parse(`${source.end}T00:00:00Z`) - Date.parse(`${lastPaymentDate}T00:00:00Z`)) / 86_400_000)) : 0;
+    if (balance === null) notes.push("미수금·미수 경과일 확인 필요: 위 금액·일자 누락 또는 연결 오류로 종료일 기준 잔액을 확정할 수 없습니다.");
+    else if (overdueDays === null) notes.push("미수 경과일 확인 필요: 마지막 납부일과 계약일이 모두 없어 경과일을 계산할 수 없습니다.");
     const paymentStatus = balance === null ? "확인 필요" : balance < 0 ? "초과입금" : balance === 0 ? "완납" : "미수";
-    if (!customer.name) { missingClientCount++; notes.push("고객명 확인 필요"); }
+    if (!customer.name) { missingClientCount++; notes.push("고객명 확인 필요: 고객명이 입력되어 있지 않습니다."); }
     const status = customer.isAccident ? "사고자" : balance === null ? "확인 필요" : balance <= 0 ? "종결" : "진행";
     rows.push({ staff: customer.manager || "", contractDate, caseType: "사채", clientName: customer.name || "", status,
       contractAmount, extraContractAmount, recoverySuccessFee, payments, priorPaid, balance, lastPaymentDate, overdueDays,
-      receiptCount: period.length, paymentStatus, memo: [...new Set([customer.memo?.trim(), ...notes].filter(Boolean))].join("\n"),
+      receiptCount: period.length, paymentStatus, memo: [...new Set(notes)].join("\n"),
     });
   }
   rows.sort((a, b) => a.contractDate.localeCompare(b.contractDate) || a.staff.localeCompare(b.staff, "ko") || a.clientName.localeCompare(b.clientName, "ko"));

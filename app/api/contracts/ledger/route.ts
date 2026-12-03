@@ -40,7 +40,7 @@ export async function POST(request:Request){
    return result.data||[];
   }
   const [customers,payments,additionalContracts,recoveries,recoveryAllocations,staff,splitResult]=await Promise.all([
-   rows("customers","id,name,sales_manager,manager,registered_at,contract_date,contract_amount,memo,is_accident,accident_contract_amount,accident_marked_at",true),
+   rows("customers","id,name,sales_manager,manager,registered_at,contract_date,contract_amount,is_accident,accident_contract_amount,accident_marked_at",true),
    rows("payment_schedules","id,customer_id,paid_date,paid_amount,status,payment_method,schedule_type,source_recovery_id",true),
    rows("additional_contracts","id,customer_id,contract_date,contract_amount",true),
    rows("recoveries","id,customer_id,recovery_date,amount,accounting_version,success_fee_amount,installment_amount",true),
@@ -55,7 +55,7 @@ export async function POST(request:Request){
   const source:ContractLedgerSource={
    firmName:"로파워 사채",start,end,manager:true,
    staffNames:Array.from(new Set([...staff.map(row=>String(row.name||"").trim()),...customers.map(row=>String(row.sales_manager||row.manager||"신홍규").trim())].filter(Boolean))),
-   customers:customers.map(row=>({id:String(row.id),name:String(row.name||""),manager:String(row.sales_manager||row.manager||"신홍규").trim(),createdAt:date(row.registered_at),contractDate:date(row.contract_date),contractAmount:amount(row.contract_amount),baseContractAmount:amount(row.contract_amount),memo:String(row.memo||""),isAccident:row.is_accident===true,accidentContractAmount:amount(row.accident_contract_amount),accidentMarkedAt:typeof row.accident_marked_at==="string"?row.accident_marked_at:""})),
+   customers:customers.map(row=>({id:String(row.id),name:String(row.name||""),manager:String(row.sales_manager||row.manager||"신홍규").trim(),createdAt:date(row.registered_at),contractDate:date(row.contract_date),contractAmount:amount(row.contract_amount),baseContractAmount:amount(row.contract_amount),isAccident:row.is_accident===true,accidentContractAmount:amount(row.accident_contract_amount),accidentMarkedAt:typeof row.accident_marked_at==="string"?row.accident_marked_at:""})),
    payments:payments.filter(linked).map(row=>({id:String(row.id),customerId:String(row.customer_id),paidDate:date(row.paid_date),paidAmount:amount(row.paid_amount),status:String(row.status||""),paymentMethod:String(row.payment_method||""),scheduleType:String(row.schedule_type||""),sourceRecoveryId:String(row.source_recovery_id||"")})),
    additionalContracts:additionalContracts.filter(linked).map(row=>({id:String(row.id),customerId:String(row.customer_id),contractDate:date(row.contract_date),contractAmount:amount(row.contract_amount)})),
    recoveries:recoveries.filter(linked).map(row=>({id:String(row.id),customerId:String(row.customer_id),recoveryDate:date(row.recovery_date),amount:amount(row.amount),accountingVersion:amount(row.accounting_version)??1,successFeeAmount:amount(row.success_fee_amount),installmentAmount:amount(row.installment_amount)})),
