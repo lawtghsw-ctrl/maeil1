@@ -62,10 +62,10 @@ function dashboardCash(s){
  const source=fs.readFileSync('app/(admin)/page.tsx','utf8'),ast=ts.createSourceFile('dashboard.tsx',source,ts.ScriptTarget.Latest,true,ts.ScriptKind.TSX),owner=ast.statements.find(node=>ts.isFunctionDeclaration(node)&&node.name?.text==='Dashboard');
  const body=owner.body.statements.filter(node=>!ts.isReturnStatement(node)).map(node=>node.getText(ast)).join('\n');
  const calendarApi=compile(fs.readFileSync('lib/calendar-status.ts','utf8')+';exports');
- return compile(`function run(){${body}\nreturn {data,bankSummary,paymentSummary,bankRows};}run()`,{...common,...calendarApi,useAdminStore:()=>s,today:()=> '2026-10-23',won:String,duplicateCustomerTag:()=>'',groupBy:(rows,key)=>{const result=new Map();for(const row of rows){const id=key(row);result.set(id,[...(result.get(id)||[]),row])}return result}});
+ return compile(`function run(){${body}\nreturn {data,bankSummary,paymentSummary,bankRows};}run()`,{...common,...calendarApi,useAdminStore:()=>s,useRole:()=>({name:'담당',role:'ADMIN',isAdmin:true}),today:()=> '2026-10-23',won:String,duplicateCustomerTag:()=>'',groupBy:(rows,key)=>{const result=new Map();for(const row of rows){const id=key(row);result.set(id,[...(result.get(id)||[]),row])}return result}});
 }
 
-test('dashboard range and monthly cash summaries equal the law-firm statement including unsigned receipts, refunds and manual corrections',()=>{
+test('administrator dashboard range and monthly cash summaries equal the law-firm statement including unsigned receipts, refunds and manual corrections',()=>{
  const s=data(),beforeRevenue=dashboardCash(s).data.realSales;s.payments.push(payment('planned',{dueAmount:100000,dueDate:'2026-10-28',paidDate:'',paidAmount:0,status:'예정'}));
  s.settlements=[{id:'cash',customerId:'signed',paidDate:'2026-10-20',amount:100000,entrySource:'payment'},
   {id:'gross',customerId:'signed',paidDate:'2026-10-21',amount:1000000,entrySource:'payment',entryType:'환수'},

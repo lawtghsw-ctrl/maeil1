@@ -21,7 +21,7 @@ const isCompletedRepaymentStatus=compile(fs.readFileSync('lib/calendar-status.ts
 const calendarPaymentRecord=compile(fs.readFileSync('lib/calendar-status.ts','utf8')+';calendarPaymentRecord');
 const useState=initial=>[typeof initial==='function'?initial():initial,()=>{}];
 const useMemo=callback=>callback();
-const customer={id:'customer',name:'검증 고객',contractAmount:500000,eformsignStatus:'완료',isAccident:false,createdAt:'2026-10-01',contractDate:'2026-10-01'};
+const customer={id:'customer',name:'검증 고객',manager:'신홍규',contractAmount:500000,eformsignStatus:'완료',isAccident:false,createdAt:'2026-10-01',contractDate:'2026-10-01'};
 const payment=(id,patch={})=>({id,customerId:customer.id,dueDate:'2026-10-16',dueAmount:500000,paidAmount:0,paidDate:'',allocatedAmount:0,status:'연체',memo:'',scheduleType:'일반',...patch});
 function store(payments,repayments=[],contractAmount=500000){return {payments,repayments,customers:[{...customer,contractAmount}],additionalContracts:[],recoveries:[],recoveryAllocations:[],recoveryRefunds:[],get settlements(){return this.payments.filter(row=>row.status!=='환불'&&row.paidAmount>0&&row.paidDate).map(row=>({id:'bank:'+row.id,customerId:row.customerId,sourcePaymentScheduleId:row.id,paidDate:row.paidDate,amount:row.paidAmount,entrySource:'payment',entryType:row.scheduleType==='환수'?'환수':'계약',clientName:'검증 고객',paymentMethod:'계좌이체',memo:''}))}};}
 function notice(data){
@@ -52,7 +52,7 @@ function dashboard(data,month='2026-10',selectedRepaymentMonth=month){
  const body=component.body.statements.filter(node=>!ts.isReturnStatement(node)).map(node=>node.getText(ast)).join('\n');
  let stateIndex=0;
  const run=compile(`function run(){${body}\nreturn {paymentItems,repaymentItems,paymentCalendarItems,repaymentCalendarItems,paymentSummary,repaymentSummary,paymentLedgers,repaymentLedger,accidentIds};};run`,{
-  ...revenueApi,...bankApi,useAdminStore:()=>data,useMemo,useState:initial=>useState(++stateIndex===4?selectedRepaymentMonth:initial),buildScheduleLedger,calendarOverdueHistory,isCompletedRepaymentStatus,calendarPaymentRecord,
+  ...revenueApi,...bankApi,useAdminStore:()=>data,useRole:()=>({name:'신홍규',role:'ADMIN',isAdmin:true}),useMemo,useState:initial=>useState(++stateIndex===4?selectedRepaymentMonth:initial),buildScheduleLedger,calendarOverdueHistory,isCompletedRepaymentStatus,calendarPaymentRecord,
   monthRange:()=>({start:month+'-01',end:month+'-31'}),today:()=> month+'-17',
   groupBy:(rows,key)=>{const out=new Map();for(const row of rows){const id=key(row);out.set(id,[...(out.get(id)||[]),row]);}return out;},
   duplicateCustomerTag:()=>'',won:value=>String(value),hasRepaymentProblem:()=>false,
@@ -467,7 +467,7 @@ function renderRepaymentDay(items,day,pinned=false,tone='amber',summary){
  const calendar=ast.statements.find(node=>ts.isFunctionDeclaration(node)&&node.name?.text==='MonthCalendar');let hook=0;
  const component=compile(calendar.getText(ast)+';MonthCalendar',{
   calendarItemTone,useState:initial=>[++hook===2&&pinned?{date:day,rows:items.filter(row=>row.date===day),top:0,left:0}:initial,()=>{}],
-  Card:props=>React.createElement('section',props),CalendarDays:()=>null,
+  Card:props=>React.createElement('section',props),CalendarDays:()=>null,Link:({prefetch,...props})=>React.createElement('a',props),
   today:()=>day,shiftMonth:()=>day.slice(0,7),won:String,sortPaymentDayItems:rows=>rows,isLatePaymentItem:row=>!row.done&&(row.status==='연체'||row.status==='미납'),
  });
  return renderToStaticMarkup(React.createElement(component,{title:tone==='amber'?'상환 캘린더':'분납 캘린더',month:day.slice(0,7),onMonthChange:()=>{},items,tone,summary}));
@@ -624,7 +624,7 @@ test('completed payment without cash stays blue at its entered amount and asks f
  assert.ok(marker);assert.equal(marker.amount,200000);assert.equal(marker.done,false);assert.equal(marker.status,'입금 확인 필요');assert.equal(calendarItemTone(marker),'blue');assert.match(marker.sub,/200000/);assert.equal(view.paymentSummary.paid,0);assert.equal(view.paymentSummary.expected,700000);
 });
 
-test('a payment whose customer is unavailable keeps its dated registered record with no fabricated allocation',()=>{
+test('an administrator calendar keeps an unavailable customer record without fabricating an allocation',()=>{
  const data=store([payment('orphan',{customerId:'missing-customer',status:'예정'})]),before=JSON.stringify(data),view=dashboard(data);
  assert.equal(view.paymentItems.length,1);assert.equal(view.paymentItems[0].label,'고객없음');assert.equal(view.paymentItems[0].amount,0);assert.equal(calendarItemTone(view.paymentItems[0]),'blue');assert.match(view.paymentItems[0].sub,/500000/);assert.equal(view.paymentSummary.expected,0);assert.equal(JSON.stringify(data),before);
 });

@@ -63,7 +63,7 @@ function fixture(){
 function render(name,seed,props={}){
  const cells=[];let cursor=0,dirty=false,effects=[],tree;
  const context={React:{Fragment:'Fragment',createElement:(type,properties,...children)=>({type,props:{...properties,children}})},
-  ...metrics,...ledger,...plans,useAdminStore:()=>seed.store,
+  ...metrics,...ledger,...plans,useAdminStore:()=>seed.store,useSearchParams:()=>new URLSearchParams(),
   useState(initial){const index=cursor++;if(!(index in cells))cells[index]={value:typeof initial==='function'?initial():initial};return [cells[index].value,next=>{const value=typeof next==='function'?next(cells[index].value):next;if(value!==cells[index].value){cells[index].value=value;dirty=true}}]},
   useRef(initial){const index=cursor++;return cells[index]??={current:initial}},
   useEffect(effect,deps){const index=cursor++;if(!cells[index]||deps.some((value,i)=>value!==cells[index].deps[i])){cells[index]={deps};effects.push(effect)}},

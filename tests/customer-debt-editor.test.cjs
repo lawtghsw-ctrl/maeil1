@@ -241,7 +241,7 @@ function workspace() {
   let confirmResult = false, tree;
   const seed = {...customer, manager: '가상 담당', coordinationManager: '가상 조율', contractAmount: 0, prepaidAmount: 0};
   const store = {customers: [seed], payments: [], recoveries: [], additionalContracts: [], repayments: []};
-  const context = {useAdminStore: () => store, ...runtime.react, window: {confirm(message) {confirms.push(message); return confirmResult;}},
+  const context = {useAdminStore: () => store, useSearchParams: () => new URLSearchParams(), ...runtime.react, window: {confirm(message) {confirms.push(message); return confirmResult;}},
     emptyCustomer: () => ({}), staffManager: value => value, newestFirst: () => 0, pageRows: rows => rows, won: String,
     customerOutstanding: () => 0, customerPaid: () => 0, customerCredit: () => 0, customerCumulativePaid: () => 0,
     eformStatus: () => ({tone: 'gray', label: '미발송'}), require: name => name === 'react/jsx-runtime' ? jsx : require(name),
