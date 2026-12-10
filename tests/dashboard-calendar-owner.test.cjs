@@ -30,6 +30,13 @@ function load(relative) {
   return module.exports;
 }
 
+const baseCash = [
+  { id: 'own-in', customerId: 'mine', paidDate: '2026-10-03', amount: 700 },
+  { id: 'own-out', customerId: 'mine', paidDate: '2026-10-20', amount: -50 },
+  { id: 'foreign-in', customerId: 'other', paidDate: '2026-10-03', amount: 900 },
+  { id: 'unlinked', paidDate: '2026-10-03', amount: 9999 },
+];
+
 function fixture() {
   const customer = (id, manager) => ({ id, manager, coordinationManager: '내 담당자', name: id, createdAt: '2026-10-01', contractDate: '2026-10-01', contractAmount: 2000, eformsignStatus: 'complete', isAccident: false });
   const customers = [customer('mine', ' 내 담당자 '), customer('other', '다른 담당자')];
@@ -49,23 +56,39 @@ function fixture() {
   payments.push(payment('missing-customer', 'orphan', { dueAmount: 10000, paidAmount: 1000, paidDate: '2026-10-03' }));
   repayments.push(repayment('missing-customer', 'orphan', { amount: 10000 }));
   return { customers, payments, repayments, additionalContracts: [], recoveries: [], recoveryAllocations: [], recoveryRefunds: [],
-    settlements: [
-      { id: 'own-in', customerId: 'mine', paidDate: '2026-10-03', amount: 700 },
-      { id: 'own-out', customerId: 'mine', paidDate: '2026-10-20', amount: -50 },
-      { id: 'foreign-in', customerId: 'other', paidDate: '2026-10-03', amount: 900 },
-      { id: 'unlinked', paidDate: '2026-10-03', amount: 9999 },
-    ], updateRepayment: () => { throw new Error('No writes allowed'); },
+    settlements: baseCash.map(row => ({...row})), updateRepayment: () => { throw new Error('No writes allowed'); },
   };
 }
 
+// Simulate the read-only RPC independently of the raw settlements visible to this
+// account. Staff RLS may return no settlements while this aggregate remains valid.
+function aggregateFixture(rows) {
+  const days = new Map();
+  for (const row of rows) {
+    const day = days.get(row.paidDate) || {paidDate: row.paidDate, inflow: 0, outflow: 0, net: 0};
+    day.inflow += Math.max(0, row.amount);
+    day.outflow += Math.max(0, -row.amount);
+    day.net += row.amount;
+    days.set(row.paidDate, day);
+  }
+  return [...days.values()];
+}
+
 function dashboard(store, name, role = 'STAFF') {
+  const assignedIds = new Set(store.customers.filter(customer => name.trim() && customer.manager.trim() === name.trim()).map(customer => customer.id));
+  const serverStore = {...store,
+    dashboardCashSummary: Object.hasOwn(store, 'dashboardCashSummary') ? store.dashboardCashSummary : {
+      company: aggregateFixture(baseCash), assigned: aggregateFixture(baseCash.filter(row => assignedIds.has(row.customerId))),
+    }, dashboardCashError: store.dashboardCashError ?? null,
+  };
   function CalendarProbe() { return null; }
   const Component = compile(declaration('Dashboard') + ';Dashboard', {
-    useAdminStore: () => store, useRole: () => ({ name, role, isAdmin: role === 'ADMIN' }),
+    useAdminStore: () => serverStore, useRole: () => ({ name, role, isAdmin: role === 'ADMIN' }),
     useMemo: create => create(), useState: initial => [typeof initial === 'function' ? initial() : initial, () => {}],
     today: () => '2026-10-10', monthRange: () => ({ start: '2026-10-01', end: '2026-10-31' }),
     ...load('lib/schedule-ledger.ts'), ...load('lib/payment-metrics.ts'), ...load('lib/bank-cash-metrics.ts'),
     ...load('lib/revenue-metrics.ts'), ...load('lib/calendar-status.ts'), ...load('lib/supabase/refresh-queue.ts'),
+    ...load('lib/dashboard-cash-summary.ts'),
     duplicateCustomerTag: () => '', inRange: (date, start, end) => date >= start && date <= end,
     isEformSignedStatus: value => value === 'complete', won: String, hasRepaymentProblem: () => false,
     setRepaymentProblemMemo: (memo, checked) => checked ? memo + '\n상환에 문제 있음' : memo,
@@ -74,17 +97,21 @@ function dashboard(store, name, role = 'STAFF') {
   });
   const tree = Component();
   const calendars = [], calendarKeys = [];
+  let retry;
   function visit(node) {
     if (!React.isValidElement(node)) return;
     if (node.type === CalendarProbe) { calendars.push(node.props); calendarKeys.push(node.key); }
+    if (node.type === 'button' && node.props.children === '다시 조회') retry = node.props.onClick;
     React.Children.forEach(node.props.children, visit);
   }
   visit(tree);
-  return { calendars, calendarKeys, topCards: renderToStaticMarkup(tree) };
+  return { calendars, calendarKeys, topCards: renderToStaticMarkup(tree), retry };
 }
 
 test('staff calendars and monthly/half-month totals use only the login sales manager', () => {
-  const store = fixture(), before = JSON.stringify(store);
+  const store = fixture();
+  store.settlements = [];
+  const before = JSON.stringify(store);
   const result = dashboard(store, '내 담당자', 'STAFF');
   assert.equal(result.calendars.length, 2);
   for (const calendar of result.calendars) {
@@ -134,6 +161,7 @@ test('administrators retain the original whole-firm calendars and cash totals ev
 
 test('changing identity changes only calendar scope and blank/unknown identities show no calendars for other managers', () => {
   const store = fixture();
+  store.settlements = [];
   const mine = dashboard(store, '내 담당자');
   const other = dashboard(store, '다른 담당자');
   assert.equal(mine.topCards, other.topCards);
@@ -144,6 +172,69 @@ test('changing identity changes only calendar scope and blank/unknown identities
     assert.equal(result.topCards, mine.topCards);
     assert.ok(result.calendars.every(calendar => calendar.items.length === 0 && calendar.summary.total === 0));
   }
+});
+
+test('staff cash totals remain correct with an empty RLS-filtered ledger and company totals are identical across accounts', () => {
+  const store = fixture();
+  store.settlements = [];
+  const before = JSON.stringify(store);
+  const mine = dashboard(store, ' 내 담당자 ');
+  const other = dashboard(store, '다른 담당자');
+  assert.match(mine.topCards, />11599</);
+  assert.match(mine.topCards, />50</);
+  assert.match(mine.topCards, />11549</);
+  assert.equal(mine.topCards, other.topCards);
+  assert.equal(mine.calendars[0].summary.paid, 650);
+  assert.deepEqual(clean(mine.calendars[0].summary.periods.map(period => [period.inflow, period.outflow, period.paid])), [[700, 0, 700], [0, 50, -50]]);
+  assert.equal(other.calendars[0].summary.paid, 900);
+  for (const name of ['', '  ', '미등록 직원']) {
+    const unknown = dashboard(store, name);
+    assert.equal(unknown.topCards, mine.topCards);
+    assert.equal(unknown.calendars[0].summary.paid, 0);
+    assert.ok(unknown.calendars.every(calendar => calendar.items.length === 0));
+  }
+  assert.equal(JSON.stringify(store), before);
+});
+
+test('staff aggregate errors show an unavailable amount while administrator raw-ledger totals remain intact', () => {
+  const store = fixture();
+  let refreshed = 0;
+  store.refresh = async () => {refreshed += 1;};
+  store.dashboardCashSummary = null;
+  store.dashboardCashError = '입출금 집계 요청 실패';
+  const staff = dashboard(store, '내 담당자');
+  assert.match(staff.topCards, /—/);
+  assert.match(staff.topCards, /role="alert"/);
+  assert.match(staff.topCards, /입출금 합계를 불러오지 못했습니다/);
+  assert.doesNotMatch(staff.topCards, />11599</);
+  assert.equal(staff.calendars[0].summary.cashUnavailable, true);
+  assert.equal(staff.calendars[0].summary.expected, 600, 'schedule forecasts remain available during a cash outage');
+  const paymentCalendar = calendarScreen({items: [], summary: staff.calendars[0].summary}).html();
+  assert.equal((paymentCalendar.match(/>—</g) || []).length, 10, 'month and both half-month cash/combined amounts are unavailable');
+  assert.match(paymentCalendar, />600</);
+  assert.equal(typeof staff.retry, 'function');
+  staff.retry();
+  assert.equal(refreshed, 1);
+  const admin = dashboard(store, '전담 관리자', 'ADMIN');
+  assert.match(admin.topCards, />11599</);
+  assert.match(admin.topCards, />50</);
+  assert.match(admin.topCards, />11549</);
+  assert.equal(admin.calendars[0].summary.paid, 11549);
+  assert.doesNotMatch(admin.topCards, /입출금 합계를 불러오지 못했습니다/);
+});
+
+test('a successful empty cash aggregate displays valid zero amounts without an outage alert', () => {
+  const store = fixture();
+  store.settlements = [];
+  store.dashboardCashSummary = {company: [], assigned: []};
+  store.dashboardCashError = null;
+  const staff = dashboard(store, '내 담당자');
+  assert.doesNotMatch(staff.topCards, /—|role="alert"|다시 조회/);
+  assert.equal(staff.calendars[0].summary.paid, 0);
+  assert.equal(staff.calendars[0].summary.cashUnavailable, false);
+  const calendar = calendarScreen({items: [], summary: staff.calendars[0].summary}).html();
+  assert.doesNotMatch(calendar, /—/);
+  assert.match(calendar, />0</);
 });
 
 test('a stale repayment action cannot update a different manager customer', () => {

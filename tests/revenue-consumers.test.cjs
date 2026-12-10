@@ -88,7 +88,7 @@ test('dashboard month and half-month cash totals retain negative balances and ne
 test('dashboard actual cash summary keeps three horizontal boxes with a clearly labelled negative net amount',()=>{
  const ast=ts.createSourceFile('dashboard.tsx',fs.readFileSync('app/(admin)/page.tsx','utf8'),ts.ScriptTarget.Latest,true,ts.ScriptKind.TSX);let card;
  function visit(node){if(ts.isJsxElement(node)&&node.openingElement.tagName.getText(ast)==='Card'&&node.getText(ast).includes('실제 입출금 ·'))card=node;ts.forEachChild(node,visit)}visit(ast);assert.ok(card);
- const html=renderToStaticMarkup(compile(card.getText(ast),{rangeStart:'2026-10-16',rangeEnd:'2026-10-31',bankSummary:{inflow:100000,outflow:150000,net:-50000},won:value=>'₩'+Number(value).toLocaleString('ko-KR'),Card:({children})=>React.createElement('section',null,children)}));
+ const html=renderToStaticMarkup(compile(card.getText(ast),{cashUnavailable:false,rangeStart:'2026-10-16',rangeEnd:'2026-10-31',bankSummary:{inflow:100000,outflow:150000,net:-50000},won:value=>'₩'+Number(value).toLocaleString('ko-KR'),Card:({children})=>React.createElement('section',null,children)}));
  assert.match(html,/grid-cols-3/);assert.match(html,/순입금 \(입금 − 출금\)/);assert.match(html,/₩-50,000/);assert.doesNotMatch(html,/로펌 정산표·CSV와 같은 실제 입출금 내역/);
 });
 
