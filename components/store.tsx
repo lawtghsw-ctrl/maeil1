@@ -8,6 +8,7 @@ import type {PromiseState} from "@/lib/schedule-ledger";
 import {paymentCarryAmount} from "@/lib/payment-metrics";
 import {getCustomerInstallmentPlan,type InstallmentPlanRow} from "@/lib/installment-plan";
 import type {SettlementCancellationExpected} from "@/lib/settlement-cancellation";
+import {loadDashboardCashSummary,type DashboardCashSummary} from "@/lib/dashboard-cash-summary";
 
 export type Manager=string;
 export type PaymentStatus="예정"|"완료"|"연체"|"미납"|"환불";
@@ -34,6 +35,7 @@ export type CustomerRepaymentRow=Omit<Repayment,"id"|"customerId">&{id?:string};
 
 type Store={
  loading:boolean;error:string|null;
+ dashboardCashSummary:DashboardCashSummary|null;dashboardCashError:string|null;
  customers:Customer[];payments:Payment[];repayments:Repayment[];lenders:Lender[];posts:BoardPost[];settlements:Settlement[];metaLeads:MetaLeadRecord[];additionalContracts:AdditionalContract[];recoveries:Recovery[];recoveryAllocations:RecoveryAllocation[];recoverySplits:RecoverySplit[];recoveryRefunds:RecoveryRefund[];recordRecoveryRefund:(recoveryId:string,refundDate:string,amount:number,recipientName:string,paymentMethod:string,memo:string,requestKey:string)=>Promise<void>;applyRecoverySplit:(recoveryId:string,successFee:number,allocations:Array<{paymentId:string;amount:number}>)=>Promise<void>;
  refresh:()=>Promise<void>;
  hideMissingRepayment:(customerId:string)=>Promise<void>;
@@ -54,6 +56,8 @@ const fail=(message:string)=>{console.error(message);if(typeof window!=="undefin
 
 export function AdminStoreProvider({children}:{children:React.ReactNode}){
  const persistBatch=useMemo(()=>createRetryableSave((name,args)=>supabase.rpc(name,args)),[]);
+ const [dashboardCashSummary,setDashboardCashSummary]=useState<DashboardCashSummary|null>(null);
+ const [dashboardCashError,setDashboardCashError]=useState<string|null>(null);
  const [customers,setCustomers]=useState<Customer[]>([]);const [payments,setPayments]=useState<Payment[]>([]);const [repayments,setRepayments]=useState<Repayment[]>([]);const [lenders,setLenders]=useState<Lender[]>([]);const [posts,setPosts]=useState<BoardPost[]>([]);const [settlements,setSettlements]=useState<Settlement[]>([]);const [metaLeads,setMetaLeads]=useState<MetaLeadRecord[]>([]);const [additionalContracts,setAdditionalContracts]=useState<AdditionalContract[]>([]);const [recoveries,setRecoveries]=useState<Recovery[]>([]);const [recoveryAllocations,setRecoveryAllocations]=useState<RecoveryAllocation[]>([]);const [recoverySplits,setRecoverySplits]=useState<RecoverySplit[]>([]);const [recoveryRefunds,setRecoveryRefunds]=useState<RecoveryRefund[]>([]);const [loading,setLoading]=useState(true);const [error,setError]=useState<string|null>(null);const initializedRef=useRef(false);const [initialized,setInitialized]=useState(false);
 
  const saveBatch=useCallback((kind:string,args:Record<string,unknown>)=>{
@@ -67,7 +71,7 @@ export function AdminStoreProvider({children}:{children:React.ReactNode}){
  const loadTable=useMemo(()=>createTableLoader(),[]);
  const loadSnapshot=useCallback(async(tables:ReadonlySet<string>|null)=>{
   if(!initializedRef.current)setLoading(true);setError(null);
-  const [cu,pa,re,le,lc,lcu,po,at,se,me,ac,rv,al,sp,refundResult]=await Promise.all([
+  const [cu,pa,re,le,lc,lcu,po,at,se,me,ac,rv,al,sp,refundResult,cashResult]=await Promise.all([
    loadTable("customers",!tables||tables.has("customers"),()=>fetchAllRows((firstPage)=>supabase.from("customers").select("id,registered_at,admin_created_at,name,phone,address,birth_number,sales_manager,manager,coordination_manager,memo,contract_date,contract_amount,upfront_amount,installment_period,lender_unit_price,lender_count,monthly_net_salary,salary_day,is_accident,is_accident_risk,accident_risk_marked_at,accident_contract_amount,accident_marked_at,eformsign_document_id,eformsign_status,eformsign_updated_at,legacy_imported,hide_missing_repayment",firstPage?{count:"exact"}:{}).is("deleted_at",null).order("admin_created_at",{ascending:false}).order("id",{ascending:false}))),
    loadTable("payment_schedules",!tables||tables.has("payment_schedules"),()=>fetchAllRows((firstPage)=>supabase.from("payment_schedules").select("id,customer_id,admin_created_at,due_date,expected_amount,paid_date,paid_amount,status,payment_method,memo,schedule_type,root_schedule_id,rescheduled_from_id,reschedule_sequence,source_additional_contract_id,source_recovery_id,promise_state,row_version,obligation_amount,date_change_count",firstPage?{count:"exact"}:{}).is("deleted_at",null).order("due_date",{ascending:false}).order("admin_created_at",{ascending:false}).order("id",{ascending:false}))),
    loadTable("repayment_schedules",!tables||tables.has("repayment_schedules"),()=>fetchAllRows((firstPage)=>supabase.from("dowon_repayment_promises").select("id,customer_id,admin_created_at,lender_name,lender_contact_type,lender_contact_value,repayment_date,repayment_amount,account_info,status,memo,paid_amount,paid_date,rescheduled_from_id,root_schedule_id,reschedule_sequence,promise_state,row_version,obligation_amount,root_obligation_amount,date_change_count",firstPage?{count:"exact"}:{}).is("deleted_at",null).order("repayment_date",{ascending:false}).order("admin_created_at",{ascending:false}).order("id",{ascending:false}))),
@@ -84,7 +88,13 @@ export function AdminStoreProvider({children}:{children:React.ReactNode}){
    loadTable("recovery_fee_allocations",!tables||tables.has("recovery_fee_allocations")||tables.has("recoveries"),()=>fetchAllRows((firstPage)=>supabase.from("dowon_active_recovery_allocations").select("id,recovery_id,customer_id,payment_schedule_id,amount",firstPage?{count:"exact"}:{}).order("id"))),
    loadTable("recovery_fee_splits",!tables||tables.has("recovery_fee_splits"),()=>fetchAllRows((firstPage)=>supabase.from("recovery_fee_splits").select("recovery_id,customer_id,success_fee,applied_fee,refund_due",firstPage?{count:"exact"}:{}).order("recovery_id"))),
    loadTable("recovery_refunds",!tables||tables.has("recovery_refunds"),()=>fetchAllRows((firstPage)=>supabase.from("recovery_refunds").select("id,recovery_id,customer_id,refund_date,amount,recipient_name,payment_method,memo,settlement_hidden",firstPage?{count:"exact"}:{}).is("cancelled_at",null).order("id"))),
+   loadTable("dashboard_cash_summary",!tables||["settlement_entries","payment_schedules","recoveries","recovery_refunds","customers"].some(table=>tables.has(table)),()=>loadDashboardCashSummary(()=>supabase.rpc("get_dashboard_cash_summary"))),
   ]);
+  setDashboardCashSummary(previous=>{
+   const next=cashResult.error?null:cashResult.data?.[0]??null;
+   return JSON.stringify(previous)===JSON.stringify(next)?previous:next;
+  });
+  setDashboardCashError(cashResult.error?.message||null);
   const firstError=[cu,pa,re,le,lc,lcu,po,at,se,me,ac,rv,al,sp,refundResult].find(x=>x.error)?.error;
   if(firstError){setError(firstError.message);setLoading(false);return}
   const additionalRows:AdditionalContract[]=(ac.data||[]).map((x:any)=>({id:x.id,customerId:x.customer_id,createdTime:x.admin_created_at||"",contractDate:date(x.contract_date),contractAmount:n(x.contract_amount),prepaidAmount:n(x.upfront_amount),installmentMonths:n(x.installment_period),lenderUnitPrice:n(x.lender_unit_price),lenderCount:n(x.lender_count),isRenegotiation:!!x.is_renegotiation,memo:x.memo||""}));
@@ -215,7 +225,7 @@ export function AdminStoreProvider({children}:{children:React.ReactNode}){
  }
  const todayIso=()=>new Intl.DateTimeFormat("sv-SE",{timeZone:"Asia/Seoul",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date());
 
- const value=useMemo<Store>(()=>({loading,error,customers,payments,repayments,lenders,posts,settlements,metaLeads,additionalContracts,recoveries,recoveryAllocations,recoverySplits,recoveryRefunds,
+ const value=useMemo<Store>(()=>({loading,error,dashboardCashSummary,dashboardCashError,customers,payments,repayments,lenders,posts,settlements,metaLeads,additionalContracts,recoveries,recoveryAllocations,recoverySplits,recoveryRefunds,
   async hideMissingRepayment(customerId){
    const {data,error}=await supabase.from("customers").update({hide_missing_repayment:true}).eq("id",customerId).is("deleted_at",null).select("id,hide_missing_repayment").single();
    if(error)throw new Error(error.message);
@@ -423,7 +433,7 @@ export function AdminStoreProvider({children}:{children:React.ReactNode}){
     await refresh();
   },
   resetSample(){void refresh()}
- }),[loading,error,customers,payments,repayments,lenders,posts,settlements,metaLeads,additionalContracts,recoveries,recoveryAllocations,recoverySplits,recoveryRefunds,refresh,saveBatch]);
+ }),[loading,error,dashboardCashSummary,dashboardCashError,customers,payments,repayments,lenders,posts,settlements,metaLeads,additionalContracts,recoveries,recoveryAllocations,recoverySplits,recoveryRefunds,refresh,saveBatch]);
  return <Ctx.Provider value={value}>{loading&&!initialized?<div className="grid min-h-screen place-items-center bg-slate-50 text-sm font-semibold text-slate-500">데이터를 불러오는 중입니다...</div>:error&&!initialized?<div className="grid min-h-screen place-items-center bg-slate-50 p-6"><div className="max-w-xl rounded-xl border border-red-200 bg-white p-6 text-sm text-red-700"><b>Supabase 연결 오류</b><div className="mt-2 break-all">{error}</div><button className="mt-4 rounded-lg bg-blue-600 px-3 py-2 text-white" onClick={()=>void refresh()}>다시 시도</button></div></div>:children}</Ctx.Provider>;
 }
 export function useAdminStore(){const x=useContext(Ctx);if(!x)throw new Error("AdminStoreProvider missing");return x}

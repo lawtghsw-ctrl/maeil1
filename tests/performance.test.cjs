@@ -6,6 +6,7 @@ const vm=require('node:vm');
 function load(file){const mod={exports:{}};vm.runInNewContext(ts.transpileModule(fs.readFileSync(file,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2020}}).outputText,{module:mod,exports:mod.exports,Error,require:name=>load(name==="./schedule-ledger"?"lib/schedule-ledger.ts":name)});return mod.exports;}
 const {createRefreshQueue,createTableLoader,reuseUnchangedRows,groupBy}=load('lib/supabase/refresh-queue.ts');
 const {fetchAllRows}=load('lib/supabase/fetch-all.ts');
+const {loadDashboardCashSummary}=load('lib/dashboard-cash-summary.ts');
 const metrics=load('lib/payment-metrics.ts');
 const tick=()=>new Promise(resolve=>setImmediate(resolve));
 
@@ -60,13 +61,13 @@ test('grouped joins preserve duplicates and source ordering',()=>{const rows=[{k
 test('actual store refresh queries only changed contracts and updates derived customer totals',async()=>{
  const source=fs.readFileSync('components/store.tsx','utf8');const ast=ts.createSourceFile('store.tsx',source,ts.ScriptTarget.Latest,true,ts.ScriptKind.TSX);let callback;
  function visit(node){if(ts.isVariableDeclaration(node)&&node.name.getText(ast)==='loadSnapshot')callback=node.initializer.arguments[0];ts.forEachChild(node,visit);}visit(ast);assert.ok(callback);
- const states={};const setters={};for(const name of ['Customers','Payments','Repayments','Lenders','Posts','Settlements','MetaLeads','AdditionalContracts','Recoveries','RecoveryAllocations','RecoverySplits','RecoveryRefunds']){states[name]=[];setters['set'+name]=update=>{states[name]=typeof update==='function'?update(states[name]):update};}
+ const states={};const setters={};for(const name of ['Customers','Payments','Repayments','Lenders','Posts','Settlements','MetaLeads','AdditionalContracts','Recoveries','RecoveryAllocations','RecoverySplits','RecoveryRefunds','DashboardCashSummary','DashboardCashError']){states[name]=name.startsWith('DashboardCash')?null:[];setters['set'+name]=update=>{states[name]=typeof update==='function'?update(states[name]):update};}
  const raw={customers:[{id:'c',contract_amount:1000}],payment_schedules:[{id:'p',customer_id:'c',expected_amount:1000,paid_amount:100}]};const requested=[];let failedTable;let storeError=null;
- const supabase={from:table=>{const query={select:()=>query,is:()=>query,order:()=>query,range:async(from,to)=>{requested.push(table);if(table===failedTable)return {data:null,error:{message:'offline'}};const rows=raw[table]||[];return {data:rows.slice(from,to+1),error:null,count:rows.length}}};return query}};
+ const supabase={rpc:async(name,args)=>{assert.equal(name,'get_dashboard_cash_summary');assert.equal(args,undefined);requested.push(name);return {data:{company:[],assigned:[]},error:null}},from:table=>{const query={select:()=>query,is:()=>query,order:()=>query,range:async(from,to)=>{requested.push(table);if(table===failedTable)return {data:null,error:{message:'offline'}};const rows=raw[table]||[];return {data:rows.slice(from,to+1),error:null,count:rows.length}}};return query}};
  const body=ts.transpileModule('const snapshot='+callback.getText(ast),{compilerOptions:{target:ts.ScriptTarget.ES2020,module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2020}}).outputText;
- const snapshot=vm.runInNewContext(body+';snapshot',{...setters,supabase,loadTable:createTableLoader(),fetchAllRows,reuseUnchangedRows,groupBy,n:v=>Number(v||0),date:v=>String(v||'').slice(0,10),initializedRef:{current:false},setLoading:()=>{},setInitialized:()=>{},setError:e=>{storeError=e}});
- await snapshot(null);assert.equal(requested.length,15);const payments=states.Payments;const customers=states.Customers;
- requested.length=0;await snapshot(new Set(['customers']));assert.deepEqual(requested,['customers']);assert.equal(states.Customers,customers);assert.equal(states.Payments,payments);
+ const snapshot=vm.runInNewContext(body+';snapshot',{...setters,supabase,loadTable:createTableLoader(),loadDashboardCashSummary,fetchAllRows,reuseUnchangedRows,groupBy,n:v=>Number(v||0),date:v=>String(v||'').slice(0,10),initializedRef:{current:false},setLoading:()=>{},setInitialized:()=>{},setError:e=>{storeError=e}});
+ await snapshot(null);assert.equal(requested.length,16);assert.equal(states.DashboardCashError,null);assert.deepEqual(JSON.parse(JSON.stringify(states.DashboardCashSummary)),{company:[],assigned:[]});const payments=states.Payments;const customers=states.Customers;
+ requested.length=0;await snapshot(new Set(['customers']));assert.deepEqual(requested,['customers','get_dashboard_cash_summary']);assert.equal(states.Customers,customers);assert.equal(states.Payments,payments);
  raw.additional_contracts=[{id:'ac',customer_id:'c',contract_amount:200,upfront_amount:50}];requested.length=0;await snapshot(new Set(['additional_contracts']));assert.deepEqual(requested,['additional_contracts']);assert.equal(states.Customers[0].contractAmount,1200);assert.equal(states.Customers[0].prepaidAmount,50);assert.equal(states.Payments,payments);
  failedTable='payment_schedules';await snapshot(new Set(['payment_schedules']));assert.equal(storeError,'offline');assert.equal(states.Payments,payments);
 });
@@ -75,8 +76,8 @@ function recoverySnapshotHarness(raw){
  const source=fs.readFileSync('components/store.tsx','utf8');const ast=ts.createSourceFile('store.tsx',source,ts.ScriptTarget.Latest,true,ts.ScriptKind.TSX);let callback;
  function visit(node){if(ts.isVariableDeclaration(node)&&node.name.getText(ast)==='loadSnapshot')callback=node.initializer.arguments[0];ts.forEachChild(node,visit);}visit(ast);assert.ok(callback);
  const states={},setters={},requested=[],failures=new Map();let storeError=null;
- for(const name of ['Customers','Payments','Repayments','Lenders','Posts','Settlements','MetaLeads','AdditionalContracts','Recoveries','RecoveryAllocations','RecoverySplits','RecoveryRefunds']){states[name]=[];setters['set'+name]=update=>{states[name]=typeof update==='function'?update(states[name]):update};}
- const supabase={from:table=>{const filters=[];const query={select:()=>query,is:(column,value)=>{filters.push([column,value]);return query},order:()=>query,range:async(from,to)=>{
+ for(const name of ['Customers','Payments','Repayments','Lenders','Posts','Settlements','MetaLeads','AdditionalContracts','Recoveries','RecoveryAllocations','RecoverySplits','RecoveryRefunds','DashboardCashSummary','DashboardCashError']){states[name]=name.startsWith('DashboardCash')?null:[];setters['set'+name]=update=>{states[name]=typeof update==='function'?update(states[name]):update};}
+ const supabase={rpc:async(name,args)=>{assert.equal(name,'get_dashboard_cash_summary');assert.equal(args,undefined);requested.push(name);return {data:{company:[],assigned:[]},error:null}},from:table=>{const filters=[];const query={select:()=>query,is:(column,value)=>{filters.push([column,value]);return query},order:()=>query,range:async(from,to)=>{
   requested.push(table);
   if(failures.has(table)){const throws=failures.get(table);failures.delete(table);if(throws)throw new Error('offline');return {data:null,error:{message:'offline'}};}
   const records=table==='dowon_active_recovery_allocations'
@@ -86,7 +87,7 @@ function recoverySnapshotHarness(raw){
   return {data:rows.slice(from,to+1),error:null,count:rows.length};
  }};return query}};
  const body=ts.transpileModule('const snapshot='+callback.getText(ast),{compilerOptions:{target:ts.ScriptTarget.ES2020,module:ts.ModuleKind.CommonJS}}).outputText;
- const snapshot=vm.runInNewContext(body+';snapshot',{...setters,supabase,loadTable:createTableLoader(),fetchAllRows,reuseUnchangedRows,groupBy,n:v=>Number(v||0),date:v=>String(v||'').slice(0,10),initializedRef:{current:false},setLoading:()=>{},setInitialized:()=>{},setError:error=>{storeError=error}});
+ const snapshot=vm.runInNewContext(body+';snapshot',{...setters,supabase,loadTable:createTableLoader(),loadDashboardCashSummary,fetchAllRows,reuseUnchangedRows,groupBy,n:v=>Number(v||0),date:v=>String(v||'').slice(0,10),initializedRef:{current:false},setLoading:()=>{},setInitialized:()=>{},setError:error=>{storeError=error}});
  function amounts(){
   const customer=states.Customers[0],cash=metrics.customerPaid(states.Payments,customer.id),credit=metrics.customerCredit(states.Payments,customer.id,customer.recoveryCredit);
   const cumulative=metrics.customerCumulativePaid(states.Payments,customer.id,customer.recoveryCredit);
@@ -122,7 +123,7 @@ for(const scenario of [
  raw.recoveries=raw.recoveries.map(recovery=>({...recovery,...scenario.next}));
  screen.requested.length=0;await screen.snapshot(new Set(['recoveries']));
  assert.deepEqual(screen.amounts(),{cash:200000,credit:scenario.expectedCredit,cumulative:200000+scenario.expectedCredit,receivable:800000-scenario.expectedCredit});
- assert.deepEqual(screen.requested,['recoveries','dowon_active_recovery_allocations']);
+ assert.deepEqual(screen.requested,['recoveries','dowon_active_recovery_allocations','get_dashboard_cash_summary']);
  assert.equal(screen.states.RecoveryAllocations.length,scenario.initialVersion===1&&scenario.next.accounting_version!==2&&!scenario.next.deleted_at?1:0);
  assert.equal(JSON.stringify(raw.recovery_fee_allocations),allocationBefore);
  assert.equal(JSON.stringify(raw.payment_schedules),paymentsBefore);
@@ -142,7 +143,7 @@ for(const change of [
  screen.requested.length=0;await screen.snapshot(new Set(['customers']));
  assert.equal(screen.error,null);
  assert.deepEqual(screen.amounts(),{cash:200000,credit:change.expectedCredit,cumulative:200000+change.expectedCredit,receivable:800000-change.expectedCredit});
- assert.deepEqual(screen.requested,['customers',failedTable]);
+ assert.deepEqual(screen.requested,['customers',failedTable,'get_dashboard_cash_summary']);
  assert.equal(screen.states.RecoveryAllocations.length,0);
  assert.equal(JSON.stringify(raw.recovery_fee_allocations),allocationBefore);assert.equal(JSON.stringify(raw.payment_schedules),paymentsBefore);
 });
