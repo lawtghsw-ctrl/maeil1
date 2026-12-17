@@ -29,7 +29,7 @@ function loadTypeScript(relative, overrides = {}, cache = new Map()) {
     if (request.startsWith('.')) return loadTypeScript(path.relative(root, path.resolve(path.dirname(filename), request + '.ts')), overrides, cache);
     return require(request);
   };
-  vm.runInNewContext(output, {module, exports: module.exports, require: localRequire, Date, Error, console, ...overrides.$globals}, {filename});
+  vm.runInNewContext(output, {module, exports: module.exports, require: localRequire, Date, Error, console, AbortController, setTimeout, clearTimeout, ...overrides.$globals}, {filename});
   return module.exports;
 }
 

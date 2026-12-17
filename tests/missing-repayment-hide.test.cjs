@@ -9,7 +9,7 @@ const storeAst=ts.createSourceFile('store.tsx',storeSource,ts.ScriptTarget.Lates
 const pageSource=fs.readFileSync('app/(admin)/[section]/page.tsx','utf8');
 const pageAst=ts.createSourceFile('page.tsx',pageSource,ts.ScriptTarget.Latest,true,ts.ScriptKind.TSX);
 const plain=value=>JSON.parse(JSON.stringify(value));
-function execute(source,context){return vm.runInNewContext(ts.transpileModule(source,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.React}}).outputText,{Error,...context})}
+function execute(source,context){return vm.runInNewContext(ts.transpileModule(source,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.React}}).outputText,{Error,AbortController,setTimeout,clearTimeout,...context})}
 function findNode(root,predicate){let found;function visit(node){if(!found&&predicate(node))found=node;ts.forEachChild(node,visit)}visit(root);assert.ok(found,'production node exists');return found}
 const methodNode=findNode(storeAst,node=>ts.isMethodDeclaration(node)&&node.name.getText(storeAst)==='hideMissingRepayment');
 const methodSource=methodNode.getText(storeAst).replace('async hideMissingRepayment(','async function(');
