@@ -42,15 +42,33 @@ for(const role of ['ADMIN','STAFF'])test(`desktop and mobile menus use the serve
  u.all().find(n=>n.type==='button'&&n.props['aria-label']==='메뉴 열기').props.onClick();u.render('Sidebar');menus=u.all().filter(n=>n.type===u.api.NavItems);assert.equal(menus.length,2);assert.ok(menus.every(n=>n.props.isAdmin===(role==='ADMIN')));
 });
 const section=ast('app/(admin)/[section]/layout.tsx');
+const deadlineModule={exports:{}};
+execute(fs.readFileSync('lib/supabase/read-deadline.ts','utf8'),{module:deadlineModule,exports:deadlineModule.exports,setTimeout,clearTimeout});
 function guard(options={}){
- const calls=[];const client={auth:{async getUser(){calls.push('auth');if(options.authThrows)throw Error('offline');return {data:{user:options.noUser?null:{id:'verified-user',user_metadata:{role:'ADMIN'}}},error:options.authError||null}}},from(table){assert.equal(table,'profiles');return {select(columns){assert.equal(columns,'role');return {eq(key,value){assert.equal(key,'id');assert.equal(value,'verified-user');return {async maybeSingle(){calls.push('profile');if(options.profileThrows)throw Error('offline');return {data:options.profile??null,error:options.profileError||null}}}}}}}}};
- const run=execute(fn(section,'SectionLayout')+';SectionLayout',{...rbac,createClient:async()=>client,redirect:location=>{throw Object.assign(Error('redirect'),{location})}});
- const child={content:'protected'};return {calls,child,run:section=>run({params:Promise.resolve({section}),children:child})};
+ const calls=[],signals=[];
+ const query={select(columns){assert.equal(columns,'role');return query},eq(key,value){assert.equal(key,'id');assert.equal(value,'verified-user');return query},abortSignal(signal){signals.push(signal);return query},async maybeSingle(){calls.push('profile');if(options.profileThrows)throw Error('offline');if(options.profileHangs)return new Promise(()=>{});return {data:options.profile??null,error:options.profileError||null}}};
+ const client={auth:{async getUser(){calls.push('auth');if(options.authThrows)throw Error('offline');if(options.authHangs)return new Promise(()=>{});return {data:{user:options.noUser?null:{id:'verified-user',user_metadata:{role:'ADMIN'}}},error:options.authError||null}}},from(table){assert.equal(table,'profiles');return query}};
+ const run=execute(['SectionUnavailable','expiredSession','readAuth','SectionLayout'].map(name=>fn(section,name)).join('\n')+';SectionLayout',{
+  ...rbac,AbortController,
+  React:{createElement:(type,props,...children)=>({type,props:{...props,children}})},
+  withReadDeadline:run=>deadlineModule.exports.withReadDeadline(run,20),
+  createClient:async()=>client,redirect:location=>{throw Object.assign(Error('redirect'),{location})},notFound:()=>{throw Object.assign(Error('not found'),{notFound:true})},
+ });
+ const child={content:'protected'};return {calls,signals,child,run:section=>run({params:Promise.resolve({section}),children:child})};
+}
+function assertGuardUnavailable(tree,u){
+ assert.notEqual(tree,u.child);
+ const rendered=typeof tree?.type==='function'?tree.type(tree.props):tree;
+ assert.equal(rendered.props.role,'alert');assert.match(label(rendered),/메뉴 권한을 확인하지 못했습니다/);
+ assert.equal(nodes(rendered).some(node=>node===u.child||node.props?.children?.includes(u.child)),false);
+ assert.ok(nodes(rendered).some(node=>node.type==='a'&&node.props.href===''&&label(node)==='다시 시도'));
+ for(const signal of u.signals)assert.equal(signal.aborted,true);
 }
 test('ordinary sections do not perform a redundant administrator lookup',async()=>{const u=guard();for(const name of ['payments','customers','leads','repayments'])assert.equal(await u.run(name),u.child);assert.equal(u.calls.length,0)});
 for(const name of ['settlements','changes','analytics']){
  test(`${name} accepts verified ADMIN database profiles`,async()=>{const u=guard({profile:{role:'ADMIN'}});assert.equal(await u.run(name),u.child);assert.deepEqual(u.calls,['auth','profile'])});
- for(const [why,options] of [['missing user',{noUser:true}],['auth error',{authError:{message:'expired'}}]])test(`${name} rejects ${why} before profile lookup`,async()=>{const u=guard(options);await assert.rejects(u.run(name),e=>e.location==='/login');assert.deepEqual(u.calls,['auth'])});
- for(const [why,options] of [['staff',{profile:{role:'STAFF'}}],['missing profile',{}],['empty role',{profile:{role:null}}],['profile error',{profile:{role:'ADMIN'},profileError:{message:'denied'}}]])test(`${name} rejects ${why} even with ADMIN user metadata`,async()=>{const u=guard(options);await assert.rejects(u.run(name),e=>e.location==='/')});
- for(const key of ['authThrows','profileThrows'])test(`${name} fails closed on ${key}`,async()=>{const u=guard({[key]:true});await assert.rejects(u.run(name),/offline/)});
+ for(const [why,options] of [['missing user',{noUser:true}],['expired session',{authError:{status:401,message:'expired'}}]])test(`${name} rejects ${why} before profile lookup`,async()=>{const u=guard(options);await assert.rejects(u.run(name),e=>e.location==='/login');assert.deepEqual(u.calls,['auth'])});
+ test(`${name} redirects verified STAFF even with ADMIN user metadata`,async()=>{const u=guard({profile:{role:'STAFF'}});await assert.rejects(u.run(name),e=>e.location==='/');assert.deepEqual(u.calls,['auth','profile']);assert.equal(u.signals.length,1);assert.equal(u.signals[0].aborted,true)});
+ for(const [why,options] of [['missing profile',{}],['empty role',{profile:{role:null}}],['invalid role',{profile:{role:'OWNER'}}],['profile error',{profile:{role:'ADMIN'},profileError:{message:'denied'}}],['auth connection error',{authError:{status:503}}]])test(`${name} blocks ${why} even with ADMIN user metadata`,async()=>{const u=guard(options);assertGuardUnavailable(await u.run(name),u);assert.deepEqual(u.calls,options.authError?['auth']:['auth','profile']);assert.equal(u.signals.length,options.authError?0:1)});
+ for(const key of ['authThrows','profileThrows','authHangs','profileHangs'])test(`${name} fails closed with a retry screen on ${key}`,async()=>{const u=guard({[key]:true});assertGuardUnavailable(await u.run(name),u);assert.deepEqual(u.calls,key.startsWith('auth')?['auth']:['auth','profile']);assert.equal(u.signals.length,key.startsWith('auth')?0:1)});
 }
