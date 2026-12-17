@@ -3,7 +3,7 @@ const assert=require('node:assert/strict');
 const fs=require('node:fs');
 const ts=require('typescript');
 const vm=require('node:vm');
-function load(file){const mod={exports:{}};vm.runInNewContext(ts.transpileModule(fs.readFileSync(file,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2020}}).outputText,{module:mod,exports:mod.exports,Error,require:name=>load(name==="./schedule-ledger"?"lib/schedule-ledger.ts":name)});return mod.exports;}
+function load(file){const mod={exports:{}};vm.runInNewContext(ts.transpileModule(fs.readFileSync(file,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2020}}).outputText,{module:mod,exports:mod.exports,Error,AbortController,setTimeout,clearTimeout,require:name=>load(name==="./schedule-ledger"?"lib/schedule-ledger.ts":name)});return mod.exports;}
 const {createRefreshQueue,createTableLoader,reuseUnchangedRows,groupBy}=load('lib/supabase/refresh-queue.ts');
 const {fetchAllRows}=load('lib/supabase/fetch-all.ts');
 const {loadDashboardCashSummary}=load('lib/dashboard-cash-summary.ts');
@@ -32,7 +32,7 @@ test('table cache reloads only invalidated tables and evicts stale results after
  const failed=await loadTable('payments',true,async()=>({data:null,error:{message:'offline'}}));assert.ok(failed.error);
  const retried=await loadTable('payments',false,fetch);assert.notEqual(retried,newer);assert.equal(calls,4);
  assert.equal(await loadTable('payments',false,fetch),retried);assert.equal(calls,4);
- await assert.rejects(loadTable('payments',true,async()=>{throw new Error('transport disconnected')}),/transport disconnected/);
+ const disconnected=await loadTable('payments',true,async()=>{throw new Error('transport disconnected')});assert.equal(disconnected.data,null);assert.match(disconnected.error.message,/transport disconnected/);
  const recovered=await loadTable('payments',false,fetch);assert.notEqual(recovered,retried);assert.equal(calls,5);
  assert.equal(await loadTable('payments',false,fetch),recovered);assert.equal(calls,5);
 });
